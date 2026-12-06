@@ -141,7 +141,8 @@ encode(Message, msgpack, Opts) when is_list(Message) ->
   msgpack:pack(Message, Opts);
 
 encode(Message, cbor, _Opts) when is_list(Message) ->
-  error("not implemented");
+  CBRawData = erl_cbor:encode(Message),
+  list_to_binary(CBRawData);
 
 encode(Message, erl, Opts) when is_list(Message) ->
   term_to_binary(xwamp_erl_codec:encode(Message, Opts));
@@ -508,28 +509,26 @@ unpack(M) ->
 -spec opts(atom(), atom()) -> list().
 opts(erl, encode) ->
   [];%xwamp_cfg:serialization_erl_encode();
-
 opts(erl, decode) ->
-  [];%xwamp_cfg:serialization_erl_decode());
+  [];%xwamp_cfg:serialization_erl_decode();
 
 opts(cbor, encode) ->
   [];%xwamp_cfg:serialization_cbor_encode();
-
 opts(cbor, decode) ->
-  [];%xwamp_cfg:serialization_cbor_decode());
+  [];%xwamp_cfg:serialization_cbor_decode();
 
-opts(bert, _) ->
-  [];
+opts(bert, encode) ->
+  [];%xwamp_cfg:serialization_bert_encode();
+opts(bert, decode) ->
+  [];%xwamp_cfg:serialization_bert_decode();
 
 opts(json, encode) ->
   [];%xwamp_cfg:serialization_json_encode());
-
 opts(json, decode) ->
   [];%xwamp_cfg:serialization_json_decode());
 
 opts(msgpack, encode) ->
   [{map_format, map}, {pack_str, from_binary}];
-
 opts(msgpack, decode) ->
   [{map_format, map}, {unpack_str, as_binary}].
 
@@ -613,18 +612,24 @@ decode_binary(Data, Enc, Opts, Acc) ->
 -spec decode_message(binary(), codec(), Opts :: list(), [wamp_message()]) ->
                                                                 [wamp_message()] | no_return().
 decode_message(Data, json, _Opts, Acc) ->
-  %% Decode might failed with badarg exception if not a proper JSON
-  %?LOG_INFO(#{description => "json decode", data => Data}),
-  %M = json:decode(Data),
-  {ok, M} = thoas:decode(Data),
-  unpack(M, Acc);
+  case thoas:decode(Data) of
+    {ok, M} ->
+      unpack(M, Acc);
+    {error, Reason0} -> error({json_decoding_error, Reason0})
+  end;
 
 decode_message(Data, msgpack, Opts, Acc) ->
-  {ok, M} = msgpack:unpack(Data, Opts),
-  unpack(M, Acc);
+  case msgpack:unpack(Data, Opts) of
+    {ok, M} ->
+      unpack(M, Acc);
+    {error, Reason0} -> error({msgpack_decoding_error, Reason0})
+  end;
 
-decode_message(_Data, cbor, _Opts, _Acc) ->
-  error("not implemented");
+decode_message(Data, cbor, _Opts, Acc) ->
+  case erl_cbor:decode(Data) of
+    {ok, CBResult, _} -> unpack(CBResult, Acc);
+    {error, Reason0} -> error({cbor_decoding_error, Reason0})
+  end;
 
 decode_message(Data, bert, _, Acc) ->
   M = bert:decode(Data),
@@ -638,7 +643,7 @@ decode_message(Bin, erl, Opts, Acc) ->
   unpack(M, Acc);
 
 decode_message(_Data, Enc, _, _Acc) ->
-  error({unsupported_encoding, Enc}).
+  error({unsupported_decoding, Enc}).
 
 %% -----------------------------------------------------------------------------
 %% @doc
